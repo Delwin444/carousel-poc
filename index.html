@@ -1,0 +1,710 @@
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Binder — turning pages</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --turn-duration: 0.5s;
+        --turn-ease: cubic-bezier(0.33, 0.06, 0.2, 1);
+        --stack-shift-x: 15px;
+        --stack-shift-y: 8px;
+        --stack-scale: 0.78;
+        --side-x: clamp(120px, 30vw, 280px);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(165deg, #c4a574 0%, #a08055 42%, #7d6342 100%);
+        font-family: system-ui, sans-serif;
+      }
+
+      .folder-stage {
+        min-height: 100vh;
+        padding: 32px 12px 100px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+      }
+
+      .folder-stage::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(
+            ellipse 120% 80% at 50% -20%,
+            rgba(255, 255, 255, 0.16),
+            transparent 55%
+          ),
+          repeating-linear-gradient(
+            90deg,
+            rgba(0, 0, 0, 0.03) 0 1px,
+            transparent 1px 6px
+          );
+        opacity: 0.85;
+      }
+
+      .binder {
+        position: relative;
+        width: min(100%, 920px);
+        z-index: 1;
+      }
+
+      .binder__scene {
+        position: relative;
+        height: min(72vh, 620px);
+        margin: 0 auto;
+        perspective: 1500px;
+        perspective-origin: 50% 40%;
+        touch-action: manipulation;
+        overflow: visible;
+      }
+
+      .binder__label {
+        text-align: center;
+        font-size: 0.78rem;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: rgba(40, 28, 18, 0.75);
+        margin-bottom: 10px;
+      }
+
+      .sheet {
+        --tx: 0px;
+        --ty: 0px;
+        --sc: 1;
+        --plane-y: 0deg;
+        --rotor-y: 0deg;
+        --sheet-w: min(42vw, 220px);
+
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: var(--sheet-w);
+        margin: 0;
+        transform-origin: center center;
+        transform: translate(-50%, -50%) translate(var(--tx), var(--ty)) rotateY(var(--plane-y))
+          scale(var(--sc));
+        transform-style: preserve-3d;
+        z-index: 1;
+        pointer-events: none;
+        touch-action: manipulation;
+        filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.22));
+        transition: transform var(--turn-duration) var(--turn-ease), width var(--turn-duration) var(--turn-ease),
+          filter var(--turn-duration) var(--turn-ease);
+      }
+
+      .sheet[data-role="left"],
+      .sheet[data-role="right"] {
+        pointer-events: auto;
+        cursor: pointer;
+      }
+
+      .sheet.is-snapping {
+        transition: none;
+      }
+
+      .sheet__rotor {
+        position: relative;
+        width: 100%;
+        transform-style: preserve-3d;
+        transform: rotateY(var(--rotor-y));
+        transform-origin: left center;
+        transition: transform var(--turn-duration) var(--turn-ease);
+      }
+
+      .sheet.is-snapping .sheet__rotor {
+        transition: none;
+      }
+
+      .sheet__face {
+        position: relative;
+        border-radius: 4px 6px 6px 4px;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+      }
+
+      .sheet__face--front {
+        padding: 9px 32px 11px 10px;
+        overflow: visible;
+        background: linear-gradient(180deg, #faf6ef 0%, #ebe4d6 100%);
+        border: 1px solid rgba(62, 48, 32, 0.22);
+        box-shadow: 0 1px 0 rgba(255, 255, 255, 0.65) inset,
+          0 6px 16px rgba(30, 20, 10, 0.15);
+      }
+
+      .sheet__face--back {
+        position: absolute;
+        inset: 0;
+        transform: rotateY(180deg);
+        overflow: visible;
+        background: linear-gradient(135deg, #d8c4a8 0%, #b89b78 45%, #9d8262 100%);
+        border: 1px solid rgba(50, 38, 24, 0.35);
+        border-radius: 6px 4px 4px 6px;
+        box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.08);
+      }
+
+      .sheet__face--back::after {
+        content: "";
+        position: absolute;
+        inset: 12% 10%;
+        border: 1px dashed rgba(60, 44, 28, 0.2);
+        border-radius: 2px;
+        pointer-events: none;
+      }
+
+      .sheet__tab {
+        position: absolute;
+        left: auto;
+        right: -14px;
+        top: 22px;
+        width: 24px;
+        height: 52px;
+        border-radius: 0 8px 8px 0;
+        background: var(--tab, #8b4d4d);
+        box-shadow: inset 2px 0 0 rgba(255, 255, 255, 0.12), inset -1px 0 0 rgba(0, 0, 0, 0.12),
+          2px 3px 10px rgba(0, 0, 0, 0.22);
+        z-index: 2;
+        transform: translateZ(3px);
+        pointer-events: none;
+      }
+
+      /* Face-down pile: tab sticks out past the left edge (back of sheet) */
+      .sheet__tab--back {
+        position: absolute;
+        left: -14px;
+        right: auto;
+        top: 22px;
+        width: 24px;
+        height: 52px;
+        border-radius: 8px 0 0 8px;
+        background: var(--tab, #8b4d4d);
+        box-shadow: inset -2px 0 0 rgba(255, 255, 255, 0.1), inset 1px 0 0 rgba(0, 0, 0, 0.12),
+          -2px 3px 10px rgba(0, 0, 0, 0.22);
+        z-index: 2;
+        transform: translateZ(3px);
+        pointer-events: none;
+      }
+
+      /* Tabs on stacks: receive the hit so you jump to that sheet, not the one behind. */
+      .sheet[data-role="right"] .sheet__tab,
+      .sheet[data-role="left"] .sheet__tab--back {
+        pointer-events: auto;
+        cursor: pointer;
+      }
+
+      .sheet__face--front img {
+        display: block;
+        width: 100%;
+        height: auto;
+        max-height: min(52vh, 440px);
+        object-fit: cover;
+        border-radius: 2px;
+      }
+
+      .sheet:nth-child(5n + 1) {
+        --tab: #8b4d4d;
+      }
+      .sheet:nth-child(5n + 2) {
+        --tab: #3d6b8e;
+      }
+      .sheet:nth-child(5n + 3) {
+        --tab: #6a7d3a;
+      }
+      .sheet:nth-child(5n + 4) {
+        --tab: #8f6b2e;
+      }
+      .sheet:nth-child(5n + 5) {
+        --tab: #5c4a7a;
+      }
+
+      .sheet[data-role="current"] {
+        z-index: 500;
+        --sheet-w: min(50vw, 280px);
+        pointer-events: none;
+        cursor: default;
+        filter: drop-shadow(0 22px 34px rgba(0, 0, 0, 0.3));
+      }
+
+      .sheet[data-role="left"]:focus-visible,
+      .sheet[data-role="right"]:focus-visible {
+        outline: 3px solid rgba(255, 248, 220, 0.95);
+        outline-offset: 6px;
+      }
+
+      .sheet[data-role="right"] {
+        z-index: calc(140 - var(--stack-depth, 0) * 3);
+      }
+
+      .sheet[data-role="left"] {
+        z-index: calc(90 - var(--stack-depth, 0) * 3);
+      }
+
+      .binder__nav {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        margin-top: 22px;
+        position: relative;
+        z-index: 2;
+      }
+
+      .binder__nav button {
+        font: inherit;
+        font-size: 0.9rem;
+        padding: 10px 20px;
+        border-radius: 10px;
+        border: 1px solid rgba(40, 28, 18, 0.35);
+        background: rgba(255, 250, 240, 0.92);
+        color: #2a1e12;
+        cursor: pointer;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+      }
+
+      .binder__nav button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .binder__nav button:not(:disabled):hover {
+        background: #fff;
+      }
+
+      .binder__counter {
+        min-width: 5.5rem;
+        text-align: center;
+        font-size: 0.88rem;
+        color: rgba(35, 24, 14, 0.88);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="folder-stage">
+      <div class="binder" id="binder" data-current="0">
+        <p class="binder__label">
+          Left · face-down stack — open page — face-up stack · right · click a sheet or its tab to jump
+        </p>
+        <div class="binder__scene" id="scene" aria-live="polite"></div>
+        <div class="binder__nav">
+          <button type="button" id="btnPrev" aria-label="Previous page">Previous</button>
+          <span class="binder__counter" id="counter"></span>
+          <button type="button" id="btnNext" aria-label="Next page">Next</button>
+        </div>
+      </div>
+    </div>
+    <script>
+      const PAGES = [
+        { src: "https://lipsum.app/id/45/420x630", alt: "Exhibit 1" },
+        { src: "https://lipsum.app/id/46/420x630", alt: "Exhibit 2" },
+        { src: "https://lipsum.app/id/47/420x630", alt: "Exhibit 3" },
+        { src: "https://lipsum.app/id/48/420x630", alt: "Exhibit 4" },
+        { src: "https://lipsum.app/id/49/420x630", alt: "Exhibit 5" },
+        { src: "https://lipsum.app/id/50/420x630", alt: "Exhibit 6" },
+        { src: "https://lipsum.app/id/51/420x630", alt: "Exhibit 7" },
+        { src: "https://lipsum.app/id/52/420x630", alt: "Exhibit 8" },
+        { src: "https://lipsum.app/id/53/420x630", alt: "Exhibit 9" },
+        { src: "https://lipsum.app/id/54/420x630", alt: "Exhibit 10" },
+        { src: "https://lipsum.app/id/45/420x630", alt: "Exhibit 11" },
+        { src: "https://lipsum.app/id/46/420x630", alt: "Exhibit 12" },
+        { src: "https://lipsum.app/id/47/420x630", alt: "Exhibit 13" },
+        { src: "https://lipsum.app/id/48/420x630", alt: "Exhibit 14" },
+        { src: "https://lipsum.app/id/49/420x630", alt: "Exhibit 15" },
+        { src: "https://lipsum.app/id/50/420x630", alt: "Exhibit 16" },
+        { src: "https://lipsum.app/id/51/420x630", alt: "Exhibit 17" },
+        { src: "https://lipsum.app/id/52/420x630", alt: "Exhibit 18" },
+        { src: "https://lipsum.app/id/53/420x630", alt: "Exhibit 19" },
+        { src: "https://lipsum.app/id/54/420x630", alt: "Exhibit 20" },
+      ];
+
+      const scene = document.getElementById("scene");
+      const binder = document.getElementById("binder");
+      const btnPrev = document.getElementById("btnPrev");
+      const btnNext = document.getElementById("btnNext");
+      const counter = document.getElementById("counter");
+
+      let animating = false;
+      /** Target slide index while flip phase 1 runs (`dataset.current` still old). */
+      let inFlightTargetIndex = null;
+      const animTimeouts = [];
+      /** Cleared on abort; if non-zero when a flip chain ends, applied once (normally unused). */
+      let pendingWheelRelSteps = 0;
+      /** Ignore wheel events smaller than this (raw delta px). */
+      const WHEEL_MIN_DELTA = 18;
+      /** One slide for deltas up to ~first notch; larger scrolls add a slide each +WHEEL_EXTRA_PX beyond this. */
+      const WHEEL_FIRST_PAGE_PX = 70;
+      const WHEEL_EXTRA_PX = 100;
+
+      function getTurnDurationMs() {
+        const raw = getComputedStyle(document.documentElement).getPropertyValue("--turn-duration").trim();
+        if (raw.endsWith("ms")) return Math.max(0, Math.round(parseFloat(raw)));
+        if (raw.endsWith("s")) return Math.max(0, Math.round(parseFloat(raw) * 1000));
+        return 500;
+      }
+
+      const sx = () => getComputedStyle(document.documentElement).getPropertyValue("--stack-shift-x").trim() || "11px";
+      const sy = () => getComputedStyle(document.documentElement).getPropertyValue("--stack-shift-y").trim() || "7px";
+
+      /** @type {HTMLElement[]} */
+      const sheets = [];
+
+      function buildSheets() {
+        const frag = document.createDocumentFragment();
+        PAGES.forEach((page, index) => {
+          const sheet = document.createElement("article");
+          sheet.className = "sheet is-snapping";
+          sheet.dataset.index = String(index);
+          const img = document.createElement("img");
+          img.src = page.src;
+          img.width = 420;
+          img.height = 630;
+          img.alt = page.alt;
+          img.loading = "lazy";
+          img.draggable = false;
+          sheet.innerHTML = `
+            <div class="sheet__rotor">
+              <div class="sheet__face sheet__face--front">
+                <span class="sheet__tab" aria-hidden="true"></span>
+              </div>
+              <div class="sheet__face sheet__face--back" aria-hidden="true">
+                <span class="sheet__tab sheet__tab--back" aria-hidden="true"></span>
+              </div>
+            </div>
+          `;
+          sheet.querySelector(".sheet__face--front").appendChild(img);
+          sheet.addEventListener("keydown", (e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            const r = sheet.dataset.role;
+            if (r !== "left" && r !== "right") return;
+            e.preventDefault();
+            jumpTo(Number(sheet.dataset.index));
+          });
+          frag.appendChild(sheet);
+          sheets.push(sheet);
+        });
+        scene.appendChild(frag);
+      }
+
+      function getCurrent() {
+        return Number(binder.dataset.current) || 0;
+      }
+
+      function setCurrent(v) {
+        binder.dataset.current = String(v);
+      }
+
+      /**
+       * @param {number} index
+       * @param {{ instant?: boolean }} [opts] Pass `{ instant: true }` for wheel (snappy); default animates stacks.
+       */
+      function jumpTo(index, opts = {}) {
+        if (animating) return;
+        const t = Math.max(0, Math.min(PAGES.length - 1, index));
+        if (t === getCurrent()) return;
+        const instant = opts.instant === true;
+        setCurrent(t);
+        layout({ instant });
+      }
+
+      /**
+       * @param {HTMLElement} el
+       * @param {"left"|"current"|"right"} role
+       * @param {number} depth stack offset (0 = top of that pile next to center)
+       */
+      function applySheetLayout(el, role, depth) {
+        el.dataset.role = role;
+        el.style.setProperty("--stack-depth", String(depth));
+
+        if (role === "current") {
+          el.style.setProperty("--tx", "0px");
+          el.style.setProperty("--ty", "0px");
+          el.style.setProperty("--sc", "1");
+          el.style.setProperty("--plane-y", "0deg");
+          el.style.setProperty("--rotor-y", "0deg");
+          el.style.setProperty("--sheet-w", "min(50vw, 280px)");
+          return;
+        }
+
+        const dx = `${depth} * ${sx()}`;
+        const dy = `${depth} * ${sy()}`;
+
+        if (role === "right") {
+          el.style.setProperty("--tx", `calc(var(--side-x) + ${dx})`);
+          el.style.setProperty("--ty", `calc(${dy})`);
+          el.style.setProperty("--sc", "var(--stack-scale)");
+          el.style.setProperty("--plane-y", "-5deg");
+          el.style.setProperty("--rotor-y", "0deg");
+          el.style.setProperty("--sheet-w", "min(42vw, 220px)");
+        } else {
+          el.style.setProperty("--tx", `calc(-1 * var(--side-x) - ${dx})`);
+          el.style.setProperty("--ty", `calc(${dy})`);
+          el.style.setProperty("--sc", "var(--stack-scale)");
+          el.style.setProperty("--plane-y", "7deg");
+          el.style.setProperty("--rotor-y", "180deg");
+          el.style.setProperty("--sheet-w", "min(42vw, 220px)");
+        }
+      }
+
+      function snapAll() {
+        sheets.forEach((el) => el.classList.add("is-snapping"));
+      }
+
+      /**
+       * @param {{ instant?: boolean }} [opts]
+       * - `instant: true` — snap all sheets to target layout (no CSS transition).
+       * - `instant: false` or omitted — update custom properties so stacks animate smoothly.
+       */
+      function layout(opts = {}) {
+        const instant = opts.instant === true;
+        const cur = getCurrent();
+        if (instant) {
+          snapAll();
+        } else {
+          sheets.forEach((el) => el.classList.remove("is-snapping"));
+        }
+        sheets.forEach((el, i) => {
+          if (i < cur) applySheetLayout(el, "left", cur - 1 - i);
+          else if (i > cur) applySheetLayout(el, "right", i - cur - 1);
+          else applySheetLayout(el, "current", 0);
+        });
+        void scene.offsetWidth;
+        if (instant) {
+          sheets.forEach((el) => el.classList.remove("is-snapping"));
+        }
+
+        sheets.forEach((el, i) => {
+          const role = el.dataset.role;
+          if (role === "left" || role === "right") {
+            el.tabIndex = 0;
+            el.setAttribute("role", "button");
+            el.setAttribute("aria-label", `Jump to slide ${i + 1}: ${PAGES[i].alt}`);
+          } else {
+            el.tabIndex = -1;
+            el.removeAttribute("role");
+            el.removeAttribute("aria-label");
+          }
+        });
+
+        btnPrev.disabled = cur <= 0;
+        btnNext.disabled = cur >= PAGES.length - 1;
+        counter.textContent = `${cur + 1} / ${PAGES.length}`;
+      }
+
+      function abortNavigationAnim() {
+        for (const id of animTimeouts) window.clearTimeout(id);
+        animTimeouts.length = 0;
+        pendingWheelRelSteps = 0;
+        if (inFlightTargetIndex !== null) {
+          setCurrent(inFlightTargetIndex);
+          inFlightTargetIndex = null;
+        }
+        animating = false;
+        snapAll();
+        layout({ instant: true });
+      }
+
+      function goNext() {
+        if (animating) return;
+        const cur = getCurrent();
+        if (cur >= PAGES.length - 1) return;
+        animating = true;
+        inFlightTargetIndex = cur + 1;
+
+        const outEl = sheets[cur];
+        const inEl = sheets[cur + 1];
+
+        layout({ instant: true });
+        void scene.offsetWidth;
+
+        requestAnimationFrame(() => {
+          applySheetLayout(outEl, "left", 0);
+          applySheetLayout(inEl, "current", 0);
+        });
+
+        const flipMs = getTurnDurationMs();
+        const settleMs = getTurnDurationMs();
+        const id1 = window.setTimeout(() => {
+          setCurrent(cur + 1);
+          layout({ instant: false });
+          inFlightTargetIndex = null;
+          const id2 = window.setTimeout(completeAnimCycle, settleMs);
+          animTimeouts.push(id2);
+        }, flipMs);
+        animTimeouts.push(id1);
+      }
+
+      function goPrev() {
+        if (animating) return;
+        const cur = getCurrent();
+        if (cur <= 0) return;
+        animating = true;
+        inFlightTargetIndex = cur - 1;
+
+        const outEl = sheets[cur];
+        const inEl = sheets[cur - 1];
+
+        layout({ instant: true });
+        void scene.offsetWidth;
+
+        requestAnimationFrame(() => {
+          applySheetLayout(outEl, "right", 0);
+          applySheetLayout(inEl, "current", 0);
+        });
+
+        const flipMs = getTurnDurationMs();
+        const settleMs = getTurnDurationMs();
+        const id1 = window.setTimeout(() => {
+          setCurrent(cur - 1);
+          layout({ instant: false });
+          inFlightTargetIndex = null;
+          const id2 = window.setTimeout(completeAnimCycle, settleMs);
+          animTimeouts.push(id2);
+        }, flipMs);
+        animTimeouts.push(id1);
+      }
+
+      function completeAnimCycle() {
+        animTimeouts.length = 0;
+        animating = false;
+        if (pendingWheelRelSteps === 0) return;
+        const cur = getCurrent();
+        const rel = pendingWheelRelSteps;
+        pendingWheelRelSteps = 0;
+        if (rel === 1) {
+          goNext();
+        } else if (rel === -1) {
+          goPrev();
+        } else {
+          const t = Math.max(0, Math.min(PAGES.length - 1, cur + rel));
+          if (t !== cur) jumpTo(t, { instant: false });
+        }
+      }
+
+      function requestFlipNext() {
+        if (animating || animTimeouts.length > 0 || inFlightTargetIndex !== null) {
+          abortNavigationAnim();
+        }
+        if (getCurrent() >= PAGES.length - 1) return;
+        goNext();
+      }
+
+      function requestFlipPrev() {
+        if (animating || animTimeouts.length > 0 || inFlightTargetIndex !== null) {
+          abortNavigationAnim();
+        }
+        if (getCurrent() <= 0) return;
+        goPrev();
+      }
+
+      /** Map |delta| to how many slides one wheel event should move (at least 1 if above min). */
+      function wheelMagnitudeToSteps(absD) {
+        if (absD < WHEEL_MIN_DELTA) return 0;
+        const extra = Math.max(0, absD - WHEEL_FIRST_PAGE_PX);
+        return Math.min(PAGES.length, 1 + Math.floor(extra / WHEEL_EXTRA_PX));
+      }
+
+      function requestWheelNavigate(dominant) {
+        const absD = Math.abs(dominant);
+        const rawSteps = wheelMagnitudeToSteps(absD);
+        if (rawSteps < 1) return;
+        const dir = dominant > 0 ? 1 : -1;
+
+        if (animating || animTimeouts.length > 0 || inFlightTargetIndex !== null) {
+          abortNavigationAnim();
+        }
+
+        const cur = getCurrent();
+        const cap = dir > 0 ? PAGES.length - 1 - cur : cur;
+        const steps = Math.min(rawSteps, cap);
+        if (steps < 1) return;
+
+        if (steps === 1) {
+          if (dir > 0) goNext();
+          else goPrev();
+        } else {
+          jumpTo(cur + dir * steps, { instant: false });
+        }
+      }
+
+      let dragStartX = null;
+
+      scene.addEventListener(
+        "touchstart",
+        (e) => {
+          if (e.touches.length === 1) dragStartX = e.touches[0].clientX;
+        },
+        { passive: true }
+      );
+
+      scene.addEventListener("touchend", (e) => {
+        if (dragStartX == null || !e.changedTouches.length) return;
+        const dx = e.changedTouches[0].clientX - dragStartX;
+        dragStartX = null;
+        if (dx < -48) requestFlipNext();
+        else if (dx > 48) requestFlipPrev();
+      });
+
+      scene.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        dragStartX = e.clientX;
+      });
+
+      window.addEventListener("mouseup", (e) => {
+        if (dragStartX == null) return;
+        const dx = e.clientX - dragStartX;
+        dragStartX = null;
+        if (dx < -48) requestFlipNext();
+        else if (dx > 48) requestFlipPrev();
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight") requestFlipNext();
+        else if (e.key === "ArrowLeft") requestFlipPrev();
+      });
+
+      btnNext.addEventListener("click", requestFlipNext);
+      btnPrev.addEventListener("click", requestFlipPrev);
+
+      binder.addEventListener("mouseleave", () => {
+        pendingWheelRelSteps = 0;
+      });
+
+      binder.addEventListener(
+        "wheel",
+        (e) => {
+          if (!binder.contains(e.target)) return;
+          const dy = e.deltaY;
+          const dx = e.deltaX;
+          const dominant = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
+          requestWheelNavigate(dominant);
+        },
+        { passive: true }
+      );
+
+      scene.addEventListener("click", (e) => {
+        if (animating) return;
+        const sheet = e.target.closest(".sheet");
+        if (!sheet || !scene.contains(sheet)) return;
+        const role = sheet.dataset.role;
+        if (role !== "left" && role !== "right") return;
+        e.preventDefault();
+        jumpTo(Number(sheet.dataset.index));
+      });
+
+      buildSheets();
+      layout({ instant: true });
+      window.addEventListener("resize", () => {
+        if (!animating) layout({ instant: true });
+      });
+    </script>
+  </body>
+</html>
